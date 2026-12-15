@@ -1,21 +1,33 @@
-import { WebcastPushConnection } from 'tiktok-live-connector';
-
-export default async function handler(req, res) {
-  const username = req.query.username?.replace('@','');
-  if(!username) return res.status(400).json({error:'username kosong'});
-
+const { WebcastPushConnection } = require('tiktok-live-connector');
+module.exports = async (req, res) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  const username = req.query.username;
+  if (!username) return res.json({ teks: null, error: 'no username' });
+  let tiktokLiveConnection = new WebcastPushConnection(username, { enableExtendedGiftInfo: true });
+  let found = null;
   try {
-    const conn = new WebcastPushConnection(username);
-    await conn.connect();
-    let teksGoody = null;
-    conn.on('treasureBox', (data) => {
-      teksGoody = data?.comment || data?.content || null;
+    tiktokLiveConnection.on('envelope', (data) => {
+      try {
+        if (data?.treasureBoxUser) {
+          let detail = data.treasureBoxUser;
+          let teks = detail?.treasureBoxData?.displayText || detail?.displayText || '';
+          if (teks) found = teks;
+        }
+        if (!found) {
+          let str = JSON.stringify(data);
+          if (str.includes('FFFC') || str.includes('envelope')) found = str.slice(0, 2000);
+        }
+      } catch(e){}
     });
-    await new Promise(r => setTimeout(r, 10000));
-    await conn.disconnect();
-    if(!teksGoody) return res.status(200).json({username, teks: null, info: 'Host live tapi Goody Bag tidak ketemu / belum ada yang aktif'});
-    return res.status(200).json({ username, teks: teksGoody });
-  } catch(e) {
-    return res.status(500).json({ error: 'Gagal connect ke live @'+username+'. Pastikan host lagi LIVE. Pesan: '+e.message });
+    await tiktokLiveConnection.connect();
+    for (let i = 0; i < 15; i++) {
+      if (found) break;
+      await new Promise(r => setTimeout(r, 1000));
+    }
+    tiktokLiveConnection.disconnect();
+    return res.json({ teks: found, username });
+  } catch (e) {
+    try { tiktokLiveConnection.disconnect(); } catch(_){}
+    return res.json({ teks: null, error: e.message || 'connect failed', username });
   }
-}
+};
